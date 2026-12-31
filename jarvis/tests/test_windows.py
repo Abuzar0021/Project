@@ -18,7 +18,7 @@ from jarvis import autostart, win_input
 from jarvis.actions import SPECS
 from jarvis.brain import Brain
 from jarvis.desktop_windows import Desktop
-from jarvis.engine import ActionError, Engine
+from jarvis.engine import ActionError, Engine, Stopped
 
 # A window with a text field and a button, standing in for any app.
 WINDOW = r"""
@@ -101,6 +101,24 @@ def test_closes_a_window(desktop, window):
     time.sleep(1)
     with pytest.raises(ActionError):
         desktop.window("switch", "Jarvis Test Window")
+
+
+def test_youtube_presses_nothing_in_another_window(desktop, window, monkeypatch):
+    pressed = []
+    monkeypatch.setattr("jarvis.desktop_windows.webbrowser.open", lambda url: True)
+    monkeypatch.setattr("jarvis.desktop_windows.win_input.press", pressed.append)
+    monkeypatch.setattr("jarvis.desktop_windows.win_input.type_text", pressed.append)
+    assert not desktop._press_until_typing("/")
+    threading.Timer(1, desktop.cancel).start()
+    with pytest.raises(Stopped):
+        desktop.youtube("lofi")
+    assert pressed == []
+
+
+def test_a_changing_title_is_not_the_app_that_was_opened(desktop, window):
+    desktop._opening = "Notepad"
+    with pytest.raises(ActionError, match="did not come to the front"):
+        desktop.wait_for_window(desktop.window_id(), threading.Event(), "an older title", timeout=2)
 
 
 def test_opens_an_app_and_types_into_it(desktop):

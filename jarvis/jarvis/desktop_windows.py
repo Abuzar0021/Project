@@ -27,8 +27,8 @@ import comtypes.client
 from PIL import ImageGrab
 
 from . import win_input
-from .engine import ActionError
-from .matching import best_match, is_protected, resolve_path, score
+from .engine import ActionError, Stopped
+from .matching import best_match, is_protected, is_youtube_title, resolve_path, score
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -83,6 +83,7 @@ _CONTROL_NAMES = {
 _CLICKABLE = set(_CONTROL_NAMES) - {50020, 50030}
 # A whole page, pane or window shares the title's words but clicking it does nothing.
 _CONTAINERS = {50030, 50032, 50033}
+_BROWSER_CLASSES = {"Chrome_WidgetWin_1", "MozillaWindowClass"}  # Chrome, Edge, Brave, Opera; Firefox
 
 
 def powershell(command: str) -> list[str]:
@@ -192,8 +193,15 @@ class Desktop:
             if stopped.is_set() or self.window_id() not in (None, 0, before):
                 return True
             # A new tab in a browser that was already in front changes the title, not the window.
+            # Other titles change by themselves, such as a chat's unread count, so an app has to match.
             if before and self.window_title() != title:
-                return True
+                if not opening:
+                    return True
+                try:
+                    if self._find_window(opening) == before:
+                        return True
+                except ActionError:
+                    pass
             # Windows sometimes opens an app behind the current window. Bring it forward.
             if opening and time.monotonic() - began > 1.5:
                 try:
@@ -285,21 +293,29 @@ class Desktop:
     def youtube(self, query: str, action: str = "search") -> str:
         """Search YouTube the way a person would, so the user can watch it happen."""
         self._cancelled.clear()
-        if "youtube" not in self.window_title().lower():  # reuse a YouTube tab that is already in front
+        if not _on_youtube(self.window_id()):  # reuse a YouTube tab that is already in front
             webbrowser.open("https://www.youtube.com")
-        if not _wait(lambda: self._cancelled.is_set() or self._bring_forward("YouTube"), 25, every=0.3):
+        if not _wait(lambda: self._cancelled.is_set() or self._youtube_in_front(), 25, every=0.3):
             raise ActionError("YouTube did not open in time.")
+        self._check_cancelled()
         results = lambda: self._cancelled.is_set() or query.lower()[:20] in self.window_title().lower()  # noqa: E731
         # "/" jumps to YouTube's search box once the page is ready for it.
         if _wait(lambda: self._cancelled.is_set() or self._press_until_typing("/"), 8, every=0.6):
+            self._check_cancelled()
             win_input.press("ctrl+a")  # replace anything already in the box
             self.type_text(query)
+            self._check_cancelled()
+            if not _on_youtube(self.window_id()):
+                raise ActionError("Another window came to the front, so I stopped there.")
             win_input.press("enter")
-        if not _wait(results, 8, every=0.3):
+        loaded = _wait(results, 8, every=0.3)
+        self._check_cancelled()
+        if not loaded:
             # Typing where the user can watch did not work out, so go straight to the results.
             webbrowser.open(SEARCH["youtube"] + quote_plus(query))
             if not _wait(results, 15, every=0.3):
                 raise ActionError("The search results did not load.")
+            self._check_cancelled()
         if action == "search":
             return f"Here are YouTube results for {query}."
         try:
@@ -333,19 +349,25 @@ class Desktop:
 
         if not _wait(look, timeout, every=0.4) or found is None:
             raise ActionError("I couldn't find it on the page.")
+        self._check_cancelled()
         x, y = (found.left + found.right) // 2, (found.top + found.bottom) // 2
         self.point_at(x, y, "click")
         _input(lambda: win_input.click(x, y))
 
-    def _bring_forward(self, title: str) -> bool:
-        if title.lower() in self.window_title().lower():
+    def _check_cancelled(self) -> None:
+        if self._cancelled.is_set():
+            raise Stopped
+
+    def _youtube_in_front(self) -> bool:
+        if _on_youtube(self.window_id()):
             return True
-        try:
-            return self.focus(self._find_window(title))
-        except ActionError:
-            return False
+        page = next((hwnd for hwnd in _windows() if _on_youtube(hwnd)), None)
+        return page is not None and self.focus(page)
 
     def _press_until_typing(self, keys: str) -> bool:
+        # Never press keys into another window that has come to the front.
+        if not _on_youtube(self.window_id()):
+            return False
         if self._typing_here():
             return True
         win_input.press(keys)
@@ -631,6 +653,14 @@ class Desktop:
         if code:
             raise ActionError(f"The command failed. {text[:300]}")
         return text or "Done."
+
+
+def _on_youtube(hwnd: int | None) -> bool:
+    """Whether this window is a browser showing YouTube, so keys pressed there are safe."""
+    name = ctypes.create_unicode_buffer(64)
+    if not hwnd or not _user32.GetClassNameW(hwnd, name, 64):
+        return False
+    return name.value in _BROWSER_CLASSES and is_youtube_title(_title(hwnd))
 
 
 def _wait(check: Callable[[], bool], timeout: float, every: float = 0.03) -> bool:

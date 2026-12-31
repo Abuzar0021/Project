@@ -51,6 +51,15 @@ def best_match(wanted: str, names: Iterable[str]) -> str | None:
     return best if best_score >= 0.7 else None
 
 
+# "YouTube - Google Chrome", "(3) Lofi - YouTube - Google Chrome", "YouTube and 2 more pages - ... Edge"
+_YOUTUBE_TITLE = re.compile(r"(?:^|[-–—] |\) )YouTube(?: and \d+ more pages?)?(?= [-–—] |$)")
+
+
+def is_youtube_title(title: str) -> bool:
+    """True for a YouTube page, not for a document or search that only mentions it."""
+    return bool(_YOUTUBE_TITLE.search(title))
+
+
 def resolve_path(text: str, folders: dict[str, Path]) -> Path:
     """Turn "Desktop/notes.txt" or a full path into a real path."""
     parts = [p for p in re.split(r"[\\/]+", text.strip().strip("\"'")) if p]
