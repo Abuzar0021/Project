@@ -143,6 +143,13 @@ def _timer(amount: str, unit: str, label: str | None) -> Action | None:
     return Action("set_timer", {**args, "label": label} if label else args)
 
 
+def _youtube(query: str, action: str) -> Action | None:
+    query = re.sub(r"^(?:the|a|some|my)\s+", "", query.strip(), flags=re.I)
+    if not query or query.lower() in ("it", "this", "that", "youtube"):
+        return None
+    return Action("youtube", {"query": query, "action": action})
+
+
 def _always(name: str, **args: object) -> Callable[..., Action]:
     return lambda *_: Action(name, args)
 
@@ -193,6 +200,8 @@ _RULES: list[tuple[re.Pattern[str], Callable[..., Action | None]]] = [
         (r"(?:quit|exit) (.+)", lambda n: _window("close", n)),
         (r"switch (?:back )?to (.+)", lambda n: _window("switch", n)),
         (r"(?:open|launch|start|run|go to|show me|show) (.+)", _open),
+        # After the media keys above, so "play music" still presses play.
+        (r"(?:play|put on) (.+)", lambda q: _youtube(q, "play")),
         (r"(?:press|hit) (?:the )?(.+)", _keys),
     ]
 ]
@@ -202,8 +211,10 @@ _FREE_TEXT: list[tuple[re.Pattern[str], Callable[[str], Action]]] = [
     (re.compile(pattern, re.I), build)
     for pattern, build in [
         (r"(?:type|write down|dictate)(?: out)?:? (.+)", lambda t: Action("type_text", {"text": t})),
-        (r"(?:search|look) (?:on )?youtube for (.+)", lambda q: Action("web_search", {"query": q, "site": "youtube"})),
-        (r"(?:search(?: for)?|find|play|look up) (.+) on youtube", lambda q: Action("web_search", {"query": q, "site": "youtube"})),
+        (r"(?:open|show|go to|show me|take me to)(?: the)? (.+?)(?:'s|s'|’s)? (?:youtube )?channel(?: on youtube)?", lambda q: _youtube(q, "channel")),
+        (r"(?:search|look) (?:on )?youtube for (.+)", lambda q: _youtube(q, "search")),
+        (r"(?:play|watch|put on) (.+?) on youtube", lambda q: _youtube(q, "play")),
+        (r"(?:search(?: for)?|find|look up|open|show(?: me)?) (.+) on youtube", lambda q: _youtube(q, "search")),
         (r"(?:directions to|navigate to|show me directions to) (.+)", lambda q: Action("web_search", {"query": q, "site": "maps"})),
         (r"(?:search(?: for)?|find|look up) (.+) on (?:google )?maps", lambda q: Action("web_search", {"query": q, "site": "maps"})),
         (r"(?:search (?:the web|google|online) for|google|look up|search for) (.+)", lambda q: Action("web_search", {"query": q})),
@@ -249,7 +260,28 @@ def parse(text: str) -> list[Action] | None:
         if action is None:
             return None
         actions.append(action)
-    return actions
+    return _tidy(actions)
+
+
+_OPEN_YOUTUBE = Action("open_url", {"url": SITES["youtube"]})
+_BROWSERS = {"chrome", "google chrome", "edge", "microsoft edge", "firefox", "browser", "the browser", "brave", "opera"}
+
+
+def _tidy(actions: list[Action]) -> list[Action]:
+    """Join steps a person says separately but means as one, so nothing opens twice.
+
+    "open chrome and go to youtube and open MrBeast's channel" is one YouTube step.
+    """
+    done: list[Action] = []
+    for action in actions:
+        if action.name == "web_search" and done and done[-1] == _OPEN_YOUTUBE and "site" not in action.args:
+            action = Action("youtube", {"query": action.args["query"], "action": "search"})
+            done.pop()
+        if action.name == "youtube":
+            while done and (done[-1] == _OPEN_YOUTUBE or (done[-1].name == "open_app" and done[-1].args["name"].lower() in _BROWSERS)):
+                done.pop()
+        done.append(action)
+    return done
 
 
 def _first_step(text: str) -> tuple[Action | None, str]:

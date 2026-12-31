@@ -122,6 +122,8 @@ class Ears:
         self.on_level: Callable[[float], None] = lambda _: None
         self.sure = True  # whether the last transcription was confident
         self.recordings: Path | None = None  # where to keep what was heard, if anywhere
+        # Reading every burst of speech costs a slow laptop a lot, so it is off unless asked for.
+        self.wake_from_words = False
         self._pending: tuple[str, Chunk] | None = None
 
     def open(self) -> None:
@@ -182,6 +184,8 @@ class Ears:
                 self._wake.reset()
                 log.info("heard the wake word (%.2f)", score)
                 return True
+            if not self.wake_from_words:
+                continue
             if self.is_speech(chunk):
                 burst = burst or list(self._recent)[-BEFORE_SPEECH:]
                 if burst[-1] is not chunk:

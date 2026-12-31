@@ -112,6 +112,7 @@ class Engine:
                 raise Declined
         self.status(_describe(action))
         before = self.desktop.window_id() if opens else None
+        before_title = self.desktop.window_title() if opens else ""
         start = time.perf_counter()
         try:
             result = getattr(self.desktop, action.name)(**action.args)
@@ -120,7 +121,7 @@ class Engine:
             raise
         log.info("did %s in %.0f ms", _describe(action), (time.perf_counter() - start) * 1000)
         if opens:
-            self.desktop.wait_for_window(before, self.stopped)
+            self.desktop.wait_for_window(before, self.stopped, before_title)
         self._check()
         return result
 

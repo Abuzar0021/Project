@@ -31,6 +31,14 @@ FOLDER_HINT = "Full path, or one starting with Desktop, Documents, Downloads, Pi
 SPECS: dict[str, Spec] = {
     "open_app": Spec("Open an installed app by name.", {"name": Param(str, "App name, such as Notepad")}),
     "open_url": Spec("Open a website in the browser.", {"url": Param(str, "Web address")}),
+    "youtube": Spec(
+        "Do anything on YouTube in one step: search it, play the best matching video, or open a channel. "
+        "Opens YouTube and types the search where the user can watch.",
+        {
+            "query": Param(str, "What to search for, or the channel's name"),
+            "action": Param(str, "What to do, default search", False, ("search", "play", "channel")),
+        },
+    ),
     "web_search": Spec(
         "Search the web in the browser.",
         {

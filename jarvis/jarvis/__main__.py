@@ -58,6 +58,7 @@ def make_ears(chosen: dict[str, object]) -> Any:
     ears = Ears(str(chosen["speech_model"]), str(chosen["quick_speech_model"] or ""))
     if chosen.get("keep_recordings"):
         ears.recordings = DATA / "recordings"
+    ears.wake_from_words = bool(chosen.get("wake_from_words"))
     return ears
 
 

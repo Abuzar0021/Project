@@ -30,7 +30,8 @@ where you left it.
 | Common commands, run straight away | |
 | --- | --- |
 | Apps and windows | "open Chrome", "switch to Spotify", "close this window", "snap left" |
-| Web | "open YouTube", "play lofi on YouTube", "search for flights to Dubai" |
+| YouTube | "play lofi music", "open MrBeast's channel", "search YouTube for cooking videos" |
+| Web | "open YouTube", "search for flights to Dubai" |
 | Sound and screen | "volume 30", "mute", "next song", "brightness up", "take a screenshot" |
 | Typing and clicking | "type hello", "press control S", "click Sign In", "scroll down" |
 | Files | "find file invoice", "open downloads", "make a folder called Trip" |

@@ -81,6 +81,8 @@ _CONTROL_NAMES = {
     50030: "document", 50031: "button",
 }
 _CLICKABLE = set(_CONTROL_NAMES) - {50020, 50030}
+# A whole page, pane or window shares the title's words but clicking it does nothing.
+_CONTAINERS = {50030, 50032, 50033}
 
 
 def powershell(command: str) -> list[str]:
@@ -178,13 +180,19 @@ class Desktop:
         _user32.SetForegroundWindow(hwnd)
         return _wait(lambda: self.window_id() == hwnd, 1)
 
-    def wait_for_window(self, before: int | None, stopped: threading.Event, timeout: float = 25) -> None:
-        """Wait until something new is in front, so the next step goes to it."""
+    def wait_for_window(self, before: int | None, stopped: threading.Event, title: str = "", timeout: float = 25) -> None:
+        """Wait until something new is in front, so the next step goes to it.
+
+        `title` is the front window's title before the action.
+        """
         opening, self._opening = self._opening, None
         began = time.monotonic()
 
         def arrived() -> bool:
             if stopped.is_set() or self.window_id() not in (None, 0, before):
+                return True
+            # A new tab in a browser that was already in front changes the title, not the window.
+            if before and self.window_title() != title:
                 return True
             # Windows sometimes opens an app behind the current window. Bring it forward.
             if opening and time.monotonic() - began > 1.5:
@@ -273,6 +281,88 @@ class Desktop:
             raise ActionError("I can only open web addresses.")
         webbrowser.open(url)
         return f"Opening {parts.hostname.removeprefix('www.')}."
+
+    def youtube(self, query: str, action: str = "search") -> str:
+        """Search YouTube the way a person would, so the user can watch it happen."""
+        self._cancelled.clear()
+        if "youtube" not in self.window_title().lower():  # reuse a YouTube tab that is already in front
+            webbrowser.open("https://www.youtube.com")
+        if not _wait(lambda: self._cancelled.is_set() or self._bring_forward("YouTube"), 25, every=0.3):
+            raise ActionError("YouTube did not open in time.")
+        results = lambda: self._cancelled.is_set() or query.lower()[:20] in self.window_title().lower()  # noqa: E731
+        # "/" jumps to YouTube's search box once the page is ready for it.
+        if _wait(lambda: self._cancelled.is_set() or self._press_until_typing("/"), 8, every=0.6):
+            win_input.press("ctrl+a")  # replace anything already in the box
+            self.type_text(query)
+            win_input.press("enter")
+        if not _wait(results, 8, every=0.3):
+            # Typing where the user can watch did not work out, so go straight to the results.
+            webbrowser.open(SEARCH["youtube"] + quote_plus(query))
+            if not _wait(results, 15, every=0.3):
+                raise ActionError("The search results did not load.")
+        if action == "search":
+            return f"Here are YouTube results for {query}."
+        try:
+            if action == "channel":
+                self._click_first(lambda label, kind: kind == 50005 and label.lower() in (query.lower(), f"go to channel {query.lower()}"))
+                return f"Opening {query}'s channel."
+            words = query.lower().split()
+            # Video titles are long links. Best is one with all the words, then any of them, then the first.
+            video = lambda label, kind: kind == 50005 and len(label) > max(20, len(query) + 8)  # noqa: E731
+            for fits in (all, any, lambda found: True):
+                try:
+                    self._click_first(lambda label, kind: video(label, kind) and fits(w in label.lower() for w in words), 4)
+                    return f"Playing {query}."
+                except ActionError:
+                    continue
+            raise ActionError("No video to play.")
+        except ActionError:
+            return f"Here are YouTube results for {query}. I couldn't pick one."
+
+    def _click_first(self, wanted: Callable[[str, int], bool], timeout: float = 8) -> None:
+        """Click the first control that fits, waiting for a page that is still loading."""
+        found = None
+
+        def look() -> bool:
+            nonlocal found
+            found = next(
+                (rect for label, kind, rect in self._controls() if label and rect.bottom > rect.top and wanted(label.strip(), kind)),
+                None,
+            )
+            return found is not None or self._cancelled.is_set()
+
+        if not _wait(look, timeout, every=0.4) or found is None:
+            raise ActionError("I couldn't find it on the page.")
+        x, y = (found.left + found.right) // 2, (found.top + found.bottom) // 2
+        self.point_at(x, y, "click")
+        _input(lambda: win_input.click(x, y))
+
+    def _bring_forward(self, title: str) -> bool:
+        if title.lower() in self.window_title().lower():
+            return True
+        try:
+            return self.focus(self._find_window(title))
+        except ActionError:
+            return False
+
+    def _press_until_typing(self, keys: str) -> bool:
+        if self._typing_here():
+            return True
+        win_input.press(keys)
+        time.sleep(0.2)
+        return self._typing_here()
+
+    def _typing_here(self) -> bool:
+        """Whether the keyboard is in the page's search box, not the browser's address bar.
+
+        Web search boxes often call themselves combo boxes.
+        """
+        try:
+            focused = self._uia.GetFocusedElement()
+            name = (focused.CurrentName or "").strip().lower()
+            return focused.CurrentControlType in (50003, 50004) and name.startswith("search")
+        except (OSError, comtypes.COMError):
+            return False
 
     def web_search(self, query: str, site: str = "google") -> str:
         webbrowser.open(SEARCH[site] + quote_plus(query))
@@ -416,7 +506,7 @@ class Desktop:
             nonlocal found
             best = 0.7
             for label, kind, rect in self._controls():
-                if not label or rect.right <= rect.left or rect.bottom <= rect.top:
+                if not label or rect.right <= rect.left or rect.bottom <= rect.top or kind in _CONTAINERS:
                     continue
                 points = score(name, label) + (0.05 if kind in _CLICKABLE else 0)
                 if points > best:

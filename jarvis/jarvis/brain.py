@@ -23,7 +23,7 @@ log = logging.getLogger("jarvis.brain")
 
 HOST, PORT = "127.0.0.1", 11434
 _GPU_CRASH = re.compile(r"CUDA|ROCm|Vulkan|llama-server process has terminated|out of memory", re.I)
-MAX_STEPS = 12
+MAX_STEPS = 5  # each step takes seconds on a slow laptop; a job needing more is beyond this model
 MAX_REPEATS = 2
 MAX_RESULT = 4000
 REPLY_SECONDS = 120
@@ -37,6 +37,7 @@ SYSTEM = """You are Jarvis, a voice assistant that controls the user's Windows l
 
 - To do anything on the laptop, call a tool. Never say something is done unless a tool result shows it.
 - Work one step at a time and read each result before the next step.
+- Use as few steps as you can. For anything on YouTube, call youtube once. To open a website you know, call open_url once. Never search more than once.
 - To use what is on the screen, call read_screen, then click a name from its result.
 - If the request is only a question or conversation, answer it without tools.
 - The request was heard by speech recognition and may be misheard. If it does not make sense as something to do on a laptop, call no tool and say: Sorry, I didn't catch that.

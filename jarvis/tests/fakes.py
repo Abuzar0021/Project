@@ -25,7 +25,7 @@ class FakeDesktop:
     def window_id(self):
         return 1
 
-    def wait_for_window(self, before, stopped):
+    def wait_for_window(self, before, stopped, title=""):
         self.waited += 1
 
     def cancel(self):

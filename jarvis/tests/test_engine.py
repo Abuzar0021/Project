@@ -74,7 +74,7 @@ def test_stop_during_a_question_runs_nothing():
 def test_stop_between_steps():
     desktop = FakeDesktop()
     e = engine(desktop)
-    desktop.wait_for_window = lambda before, stopped: e.stop()
+    desktop.wait_for_window = lambda before, stopped, title: e.stop()
     assert e.handle("open notepad and type hello") == "Stopped."
     assert [n for n, _ in desktop.did] == ["open_app"]
 
