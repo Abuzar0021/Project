@@ -34,8 +34,8 @@ dialog h2{font-weight:400;font-style:italic;font-size:28px;margin-bottom:14px}di
 <dialog id="d"><h2 id="t"></h2><div id="c"></div><button class="b q" id="x">Close</button></dialog>
 <script>
 const $=i=>document.getElementById(i),N=new Date();
-const target=N.getMonth()===0?new Date(N.getFullYear(),0,1):new Date(N.getFullYear()+1,0,1);
-document.querySelector('#end strong').textContent=target.getFullYear();
+const target=new Date('2027-01-01T00:00:00+07:00');
+document.querySelector('#end strong').textContent=2027;
 let ac,done=false,last=-1;
 function note(f,t=0,l=1.2,v=.12){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+t;o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.001,s+l);o.connect(g).connect(ac.destination);o.start(s);o.stop(s+l)}
 addEventListener('pointerdown',e=>{try{ac=ac||new AudioContext();ac.resume()}catch(_){}if(!e.target.closest('button,dialog'))launch(e.clientX,Math.min(e.clientY,HZ*.8))});
@@ -60,7 +60,7 @@ $('clock').textContent=s<=10?s:h?`${h}:${z(m)}:${z(s%60)}`:`${m}:${z(s%60)}`;$('
 let n=0;[...$('row').children].forEach((b,i)=>{const on=i===0||s<=(6-i)*60;if(on)n++;if(on&&!b.classList.contains('on')){b.classList.add('on');note(988,0,2)}b.lastChild.textContent=on?S[i][0]:`at ${6-i}:00`});
 if(Date.now()>hold)$('sub').textContent=s<=10?'Here it comes…':n<6?'Tap a glowing lantern. A new one lights up every minute.':'Every lantern is lit. Stay for midnight.';
 if(s<=10){if($('d').open)$('d').close();note(440+(10-s)*44,0,.4,.2)}}
-function finale(){done=true;if($('d').open)$('d').close();document.body.classList.add('done');[523,659,784,1047,784,1047,1319].forEach((f,i)=>note(f,i*.22,2,.15));word(String(target.getFullYear()));let k=0;(function show(){k++;launch();if(k%3==0)launch();if(k==14||k%45==0)launch(W/2,H*.33,'heart');if(k>22&&k<44){launch();launch()}setTimeout(show,calm?3000:k<60?430:1100)})()}
+function finale(){done=true;if($('d').open)$('d').close();document.body.classList.add('done');[523,659,784,1047,784,1047,1319].forEach((f,i)=>note(f,i*.22,2,.15));word('2027');let k=0;(function show(){k++;launch();if(k%3==0)launch();if(k==14||k%45==0)launch(W/2,H*.33,'heart');if(k>22&&k<44){launch();launch()}setTimeout(show,calm?3000:k<60?430:1100)})()}
 let tp=0;$('hi').onclick=()=>{if(++tp>=5&&!done)finale()};
 const cv=$('fx'),g=cv.getContext('2d'),fw=document.createElement('canvas'),q=fw.getContext('2d'),city=document.createElement('canvas');
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;let W,H,R,HZ,ps=[],rk=[],st=[],fl=[];
