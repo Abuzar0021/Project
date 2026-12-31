@@ -15,7 +15,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
-from .engine import Engine
+from .engine import Engine, Stopped
 from .intents import parse
 from .safety import is_no, is_yes
 from .ui import Bar, Pointer, Tray
@@ -118,6 +118,8 @@ class App:
         arrived = threading.Event()
         self.signals.point.emit(x, y, kind, arrived)
         arrived.wait(1)
+        if self.engine.stopped.is_set():
+            raise Stopped  # the user saw where it was going and said no
 
     def _notch_bottom(self) -> tuple[int, int]:
         """Where the pointer comes from, in physical pixels."""

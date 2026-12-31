@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from jarvis.engine import Stopped
 from jarvis.app import App
 from tests.fakes import FakeDesktop
 
@@ -132,3 +133,11 @@ def test_the_bar_does_not_take_focus_unless_it_is_for_typing(app):
     assert app.bar.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     app.bar.show_listening(True)
     assert not app.bar.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+
+def test_stop_while_the_pointer_is_moving_cancels_the_click(app):
+    app._busy.set()
+    app.signals.point.disconnect()
+    app.signals.point.connect(lambda x, y, kind, arrived: (app.stop(), arrived.set()))
+    with pytest.raises(Stopped):
+        app.point_at(5, 5, "click")
