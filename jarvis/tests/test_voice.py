@@ -7,7 +7,7 @@ from jarvis.voice import CHUNK, CHUNK_SECONDS, listen
 LOUD, QUIET = np.ones(CHUNK, np.int16), np.zeros(CHUNK, np.int16)
 
 
-def hear(pattern, texts, start=None):
+def hear(pattern, texts, start=None, accurate=None):
     """pattern: "#" is speech and "." is silence, 80 ms each. Returns text and seconds used."""
     chunks = iter([LOUD if c == "#" else QUIET for c in pattern])
     used = [0]
@@ -17,8 +17,19 @@ def hear(pattern, texts, start=None):
         return next(chunks, None)
 
     texts = iter(texts)
-    text = listen(read, lambda c: bool(c.any()), lambda _: next(texts), lambda t: parse(t) is not None, start)
+    text = listen(read, lambda c: bool(c.any()), lambda _: next(texts), lambda t: parse(t) is not None, start, accurate)
     return text, used[0] * CHUNK_SECONDS
+
+
+def test_a_known_command_skips_the_accurate_model():
+    heard = []
+    text, _ = hear("#####" + "." * 40, ["Mute."], accurate=lambda _: heard.append(1) or "x")
+    assert text == "Mute." and heard == []
+
+
+def test_anything_else_is_heard_again_by_the_accurate_model():
+    text, _ = hear("#####" + "." * 40, ["its to dark hear"], accurate=lambda _: "It's too dark in here.")
+    assert text == "It's too dark in here."
 
 
 def test_a_known_command_runs_at_the_first_short_pause():

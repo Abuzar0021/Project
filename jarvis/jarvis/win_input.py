@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import ctypes
 import re
+import time
 from ctypes import wintypes
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 _MOUSE, _KEYBOARD = 0, 1
 _KEY_EXTENDED, _KEY_UP, _KEY_UNICODE = 0x1, 0x2, 0x4
-_LEFT_DOWN, _LEFT_UP, _WHEEL = 0x2, 0x4, 0x800
+_MOVE, _LEFT_DOWN, _LEFT_UP, _WHEEL, _VIRTUAL_DESK, _ABSOLUTE = 0x1, 0x2, 0x4, 0x800, 0x4000, 0x8000
 
 VK = {
     "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "windows": 0x5B, "super": 0x5B,
@@ -92,18 +93,30 @@ def _mouse(flags: int, data: int = 0) -> _Input:
     return _Input(_MOUSE, _InputUnion(mouse=_MouseInput(0, 0, data & 0xFFFFFFFF, flags, 0, 0)))
 
 
-def move_to(x: int, y: int) -> None:
-    _user32.SetCursorPos(x, y)
+def _to(x: int, y: int) -> _Input:
+    """A move to (x, y) in physical pixels, in the units SendInput wants."""
+    left, top, width, height = (_user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    nx = round((x - left) * 65535 / max(1, width - 1))
+    ny = round((y - top) * 65535 / max(1, height - 1))
+    return _Input(_MOUSE, _InputUnion(mouse=_MouseInput(nx, ny, 0, _MOVE | _ABSOLUTE | _VIRTUAL_DESK, 0, 0)))
+
+
+def _and_back(at: tuple[int, int], *inputs: _Input) -> None:
+    """Do it at `at`, then put the user's pointer back where it was."""
+    was = wintypes.POINT()
+    _user32.GetCursorPos(ctypes.byref(was))
+    _send([_to(*at), *inputs])
+    time.sleep(0.04)  # let the app see the pointer over it before it leaves
+    _send([_to(was.x, was.y)])
 
 
 def click(x: int, y: int) -> None:
-    move_to(x, y)
-    _send([_mouse(_LEFT_DOWN), _mouse(_LEFT_UP)])
+    _and_back((x, y), _mouse(_LEFT_DOWN), _mouse(_LEFT_UP))
 
 
-def scroll(clicks: int) -> None:
-    """Positive scrolls up."""
-    _send([_mouse(_WHEEL, 120 * clicks)])
+def scroll(x: int, y: int, clicks: int) -> None:
+    """Positive scrolls up. The wheel moves whatever is under the pointer."""
+    _and_back((x, y), _mouse(_WHEEL, 120 * clicks))
 
 
 def nudge() -> None:

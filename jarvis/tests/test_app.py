@@ -113,6 +113,18 @@ def test_stop_ends_a_question_and_a_long_job(app):
     assert app.desktop.did == []
 
 
+def test_clicking_the_notch_opens_it_for_typing(app):
+    app.bar.clicked.emit()
+    assert app.bar.entry.isVisible() and app.bar.message.text() == "Listening"
+
+
+def test_the_pointer_goes_there_before_jarvis_acts(app):
+    seen = []
+    app.signals.point.connect(lambda x, y, kind, arrived: (seen.append((x, y, kind)), arrived.set()))
+    app.desktop.point_at(120, 340, "click")
+    assert seen == [(120, 340, "click")]
+
+
 def test_the_bar_does_not_take_focus_unless_it_is_for_typing(app):
     from PySide6.QtCore import Qt
 

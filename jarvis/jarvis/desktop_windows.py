@@ -48,6 +48,10 @@ for _function in ("GetWindowTextW", "ShowWindow", "SetForegroundWindow", "IsIcon
     }
     getattr(_user32, _function).argtypes = _arguments.get(_function, [wintypes.HWND])
 _dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+_user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_user32.MonitorFromWindow.restype = wintypes.HANDLE
+_user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+_user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
 _kernel32.OpenProcess.restype = wintypes.HANDLE
 _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -99,6 +103,10 @@ class _PowerStatus(ctypes.Structure):
     ]
 
 
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
 class _MemoryStatus(ctypes.Structure):
     _fields_ = [("length", wintypes.DWORD), ("load", wintypes.DWORD)] + [
         (name, ctypes.c_uint64) for name in ("total", "free", "tp", "fp", "tv", "fv", "xv")
@@ -114,6 +122,8 @@ class Desktop:
         self._process: subprocess.Popen[bytes] | None = None
         self._cancelled = threading.Event()
         self.folders = {name: _known_folder(guid) for name, guid in _KNOWN_FOLDERS.items()}
+        # Set by the app: shows Jarvis' own pointer moving to (x, y) before it acts there.
+        self.point_at: Callable[[int, int, str], None] = lambda x, y, kind: None
         try:
             self._apps = json.loads(self._apps_file.read_text(encoding="utf-8"))
             self._apps_ready.set()
@@ -143,6 +153,20 @@ class Desktop:
 
     def window_title(self) -> str:
         return _title(self.window_id())
+
+    def full_screen_app(self) -> bool:
+        """True while something like a video or a game fills the whole screen."""
+        hwnd = self.window_id()
+        name = ctypes.create_unicode_buffer(64)
+        if not hwnd or not _user32.GetClassNameW(hwnd, name, 64) or name.value in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            return False
+        window, monitor = wintypes.RECT(), _MonitorInfo(ctypes.sizeof(_MonitorInfo))
+        if not _user32.GetWindowRect(hwnd, ctypes.byref(window)):
+            return False
+        if not _user32.GetMonitorInfoW(_user32.MonitorFromWindow(hwnd, 2), ctypes.byref(monitor)):
+            return False
+        screen = monitor.monitor
+        return (window.left, window.top, window.right, window.bottom) == (screen.left, screen.top, screen.right, screen.bottom)
 
     def focus(self, hwnd: int | None) -> bool:
         if not hwnd:
@@ -330,6 +354,12 @@ class Desktop:
     # Typing, clicking and reading
 
     def type_text(self, text: str) -> str:
+        try:
+            rect = self._uia.GetFocusedElement().CurrentBoundingRectangle
+            if rect.right > rect.left and rect.bottom > rect.top:
+                self.point_at(rect.left + min(24, (rect.right - rect.left) // 2), (rect.top + rect.bottom) // 2, "type")
+        except (OSError, comtypes.COMError, ValueError):
+            pass
         _input(lambda: win_input.type_text(text))
         return "Typed."
 
@@ -339,11 +369,12 @@ class Desktop:
 
     def scroll(self, direction: str, amount: int = 5) -> str:
         rect = wintypes.RECT()
-        # The wheel moves whatever is under the pointer.
-        if _user32.GetWindowRect(self.window_id(), ctypes.byref(rect)):
-            win_input.move_to((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+        if not _user32.GetWindowRect(self.window_id(), ctypes.byref(rect)):
+            raise ActionError("There is no window to scroll.")
+        x, y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+        self.point_at(x, y, "scroll")
         clicks = max(1, min(50, abs(amount)))
-        _input(lambda: win_input.scroll(clicks if direction == "up" else -clicks))
+        _input(lambda: win_input.scroll(x, y, clicks if direction == "up" else -clicks))
         return "Done."
 
     def _controls(self) -> list[tuple[str, int, Any]]:
@@ -378,7 +409,9 @@ class Desktop:
         if not _wait(look, 2, every=0.2) or found is None:
             raise ActionError(f"I can't see {name} in this window.")
         label, rect = found
-        _input(lambda: win_input.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2))
+        x, y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+        self.point_at(x, y, "click")
+        _input(lambda: win_input.click(x, y))
         return f"Clicked {label}."
 
     def read_screen(self) -> str:

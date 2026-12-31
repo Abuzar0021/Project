@@ -18,7 +18,7 @@ from PySide6.QtCore import QObject, Signal
 from .engine import Engine
 from .intents import parse
 from .safety import is_no, is_yes
-from .ui import Bar, Tray
+from .ui import Bar, Pointer, Tray
 
 log = logging.getLogger("jarvis")
 
@@ -33,6 +33,8 @@ class Signals(QObject):
     question = Signal(str)
     reply = Signal(str)
     ready = Signal(str)
+    level = Signal(float)
+    point = Signal(int, int, str, object)
 
 
 class App:
@@ -54,12 +56,17 @@ class App:
         self.bar = Bar()
         self.bar.submitted.connect(self.submit)
         self.bar.answered.connect(self.answer)
+        self.bar.clicked.connect(self.call)
         self.bar.typing.connect(lambda: self._set_mode("wake"))
         self.signals.listening.connect(self.bar.show_listening)
         self.signals.heard.connect(self.bar.show_heard)
         self.signals.working.connect(self.bar.show_working)
         self.signals.question.connect(self.bar.show_question)
         self.signals.reply.connect(self.bar.show_reply)
+        self.signals.level.connect(self.bar.set_level)
+        self.pointer = Pointer(self._notch_bottom)
+        self.signals.point.connect(self.pointer.glide)
+        desktop.point_at = self.point_at
 
     def start(self) -> None:
         threading.Thread(target=self._work, daemon=True).start()
@@ -105,6 +112,19 @@ class App:
     def answer(self, yes: bool) -> None:
         if self._asking.is_set():
             self._answers.put(yes)
+
+    def point_at(self, x: int, y: int, kind: str) -> None:
+        """Called by the worker before it clicks or types: the pointer glides there first."""
+        arrived = threading.Event()
+        self.signals.point.emit(x, y, kind, arrived)
+        arrived.wait(1)
+
+    def _notch_bottom(self) -> tuple[int, int]:
+        """Where the pointer comes from, in physical pixels."""
+        screen = self.bar.screen()
+        area, ratio = screen.geometry(), screen.devicePixelRatio()
+        spot = self.bar.geometry().center().x(), self.bar.geometry().bottom()
+        return round(area.left() + (spot[0] - area.left()) * ratio), round(area.top() + (spot[1] - area.top()) * ratio)
 
     def set_wake_word(self, on: bool) -> None:
         self._wake_word = on
@@ -173,6 +193,7 @@ class App:
 
     def start_voice(self, ears: Any) -> None:
         self.ears = ears
+        ears.on_level = self.signals.level.emit
         threading.Thread(target=self._voice, daemon=True).start()
 
     def _set_mode(self, mode: str) -> None:
@@ -216,8 +237,10 @@ class App:
         self._mode = "wake"
         if text:
             self.submit(text)
-        elif after_wake and not self._busy.is_set():
-            self.signals.reply.emit("I didn't hear anything.")
+        else:
+            log.info("heard nothing after %s", "the wake word" if after_wake else "the shortcut")
+            if after_wake and not self._busy.is_set():
+                self.signals.reply.emit("I didn't hear anything.")
 
 
 def _understood(text: str) -> bool:

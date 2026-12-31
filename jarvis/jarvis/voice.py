@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import re
 import sys
@@ -24,7 +25,12 @@ FULL_PAUSE = 0.8  # the user has finished
 WAIT_FOR_SPEECH = 5.0
 LONGEST = 20.0
 BEFORE_WAKE = 1.6  # keep "Hey Jarvis" itself, so a command said in one breath is whole
+BEFORE_SPEECH = 6  # chunks kept from before speech is noticed, since detection lags
 WAKE_SCORE = 0.5
+VAD_FRAME = 512  # the frame size the speech detector was trained on at 16 kHz
+SPEECH_SCORE = 0.5
+LOUDER_THAN_ROOM = 4.0
+QUIETEST_SPEECH = 250  # RMS, so a silent room's tiny noise floor does not count as speech
 
 _ONLY_WAKE_WORD = re.compile(r"\W*(?:(?:hey|hi|ok|okay)\W+)?(?:jarvis)?\W*", re.I)
 
@@ -37,13 +43,16 @@ def listen(
     transcribe: Callable[[Chunk], str],
     understood: Callable[[str], bool],
     start: list[Chunk] | None = None,
+    accurate: Callable[[Chunk], str] | None = None,
 ) -> str:
     """Listen to one request and return its text, or "" if nothing was said.
 
-    At a short pause the words so far are checked. If they already make sense
-    the wait ends there, which is what makes common commands feel instant.
-    read() returns None to give up.
+    At a short pause the words so far are checked with the quick model. If they
+    already make sense the wait ends there, which is what makes common commands
+    feel instant. Otherwise the accurate model, if any, hears it again at the
+    end. read() returns None to give up.
     """
+    accurate = accurate or transcribe
     audio = list(start or [])
     spoke = bool(audio)
     silence = waited = 0.0
@@ -53,16 +62,15 @@ def listen(
         audio.append(chunk)
         if is_speech(chunk):
             spoke, silence, text = True, 0.0, None
-            waited = max(waited, 0.0)
             if len(audio) * CHUNK_SECONDS > LONGEST:
-                return transcribe(np.concatenate(audio))
+                return accurate(np.concatenate(audio))
             continue
         silence += CHUNK_SECONDS
         if not spoke:
             if waited > WAIT_FOR_SPEECH:
                 return ""
             # Silence before the first word only slows transcription down.
-            audio = audio[-4:]
+            audio = audio[-BEFORE_SPEECH:]
             continue
         if text is None and silence >= QUICK_PAUSE:
             text = transcribe(np.concatenate(audio))
@@ -73,27 +81,35 @@ def listen(
             if understood(text):
                 return text
         if text is not None and silence >= FULL_PAUSE:
-            return text
+            if accurate is transcribe:
+                return text
+            better = accurate(np.concatenate(audio))
+            return "" if _ONLY_WAKE_WORD.fullmatch(better) else better
     return ""
 
 
 class Ears:
     """Microphone, wake word and speech recognition."""
 
-    def __init__(self, speech_model: str = "base.en") -> None:
+    def __init__(self, speech_model: str = "base.en", quick_model: str = "tiny.en") -> None:
         import openwakeword
-        from faster_whisper import WhisperModel
         from openwakeword.utils import download_models
 
         download_models(["hey_jarvis"])
         self._wake = openwakeword.Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
         self._vad = openwakeword.VAD()
-        self._whisper = WhisperModel(speech_model, device="cpu", compute_type="int8")
-        self.transcribe(np.zeros(RATE, dtype=np.int16))  # the first run is slow, so do it now
+        self._whisper = _whisper(speech_model)
+        self._quick = _whisper(quick_model) if quick_model and quick_model != speech_model else self._whisper
+        silence = np.zeros(RATE, dtype=np.int16)
+        self.transcribe(silence)  # the first run is slow, so do it now
+        self.transcribe_quick(silence)
         self._chunks: queue.Queue[Chunk] = queue.Queue(maxsize=400)
         self._recent: deque[Chunk] = deque(maxlen=round(BEFORE_WAKE / CHUNK_SECONDS))
         self._stream: Any = None
         self._closed = threading.Event()
+        self._vad_rest = np.zeros(0, dtype=np.int16)
+        self._room: deque[float] = deque(maxlen=round(5 / CHUNK_SECONDS))
+        self.on_level: Callable[[float], None] = lambda _: None
 
     def open(self) -> None:
         import sounddevice
@@ -124,17 +140,21 @@ class Ears:
     def _read(self, stop: threading.Event) -> Chunk | None:
         while not (stop.is_set() or self._closed.is_set()):
             try:
-                return self._chunks.get(timeout=0.2)
+                chunk = self._chunks.get(timeout=0.2)
             except queue.Empty:
                 continue
+            self.on_level(_rms(chunk))
+            return chunk
         return None
 
     def wait_for_wake_word(self, interrupt: threading.Event) -> bool:
         """True when "Hey Jarvis" is heard, False if interrupted."""
         while (chunk := self._read(interrupt)) is not None:
             self._recent.append(chunk)
+            self._room.append(_rms(chunk))
             if self.is_wake_word(chunk):
                 self._wake.reset()
+                log.info("heard the wake word")
                 return True
         return False
 
@@ -142,17 +162,41 @@ class Ears:
         return max(self._wake.predict(chunk).values()) >= WAKE_SCORE
 
     def is_speech(self, chunk: Chunk) -> bool:
-        return float(self._vad.predict(chunk, frame_size=640)) >= 0.4
+        """The speech detector, or clearly louder than the room.
+
+        The detector alone missed quiet commands on this laptop's microphone,
+        and it notices the start of speech late.
+        """
+        samples = np.concatenate([self._vad_rest, chunk])
+        whole = len(samples) // VAD_FRAME * VAD_FRAME
+        self._vad_rest = samples[whole:]
+        score = max(
+            (float(self._vad.predict(samples[i : i + VAD_FRAME], frame_size=VAD_FRAME)) for i in range(0, whole, VAD_FRAME)),
+            default=0.0,
+        )
+        if score >= SPEECH_SCORE:
+            return True
+        if len(self._room) < 10:
+            return False
+        room = float(np.percentile(self._room, 20))
+        return _rms(chunk) >= max(room * LOUDER_THAN_ROOM, QUIETEST_SPEECH)
 
     def listen(self, understood: Callable[[str], bool], stop: threading.Event, after_wake: bool = False) -> str:
         self._vad.reset_states()
+        self._vad_rest = np.zeros(0, dtype=np.int16)
         start = list(self._recent) if after_wake else []
         self._recent.clear()
-        return listen(lambda: self._read(stop), self.is_speech, self.transcribe, understood, start)
+        return listen(lambda: self._read(stop), self.is_speech, self.transcribe_quick, understood, start, self.transcribe)
 
     def transcribe(self, audio: Chunk) -> str:
+        return self._transcribe(self._whisper, audio)
+
+    def transcribe_quick(self, audio: Chunk) -> str:
+        return self._transcribe(self._quick, audio)
+
+    def _transcribe(self, model: Any, audio: Chunk) -> str:
         began = time.perf_counter()
-        segments, _ = self._whisper.transcribe(
+        segments, _ = model.transcribe(
             audio.astype(np.float32) / 32768,
             language="en",
             beam_size=1,
@@ -163,8 +207,25 @@ class Ears:
         )
         # Whisper invents words for silence, but marks them as unlikely speech.
         text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
-        log.info("transcribed %.1f s in %.0f ms", len(audio) / RATE, (time.perf_counter() - began) * 1000)
+        took = (time.perf_counter() - began) * 1000
+        log.info("transcribed %.1f s in %.0f ms (%s)", len(audio) / RATE, took, "quick" if model is self._quick else "accurate")
         return text
+
+
+def _rms(chunk: Chunk) -> float:
+    return float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+
+
+def _whisper(name: str) -> Any:
+    from faster_whisper import WhisperModel
+
+    # One thread per real core is faster than one per hyper-thread.
+    options = {"device": "cpu", "compute_type": "int8", "cpu_threads": max(1, (os.cpu_count() or 2) // 2)}
+    try:
+        # Without this, every start asks the internet whether the model changed.
+        return WhisperModel(name, local_files_only=True, **options)
+    except Exception:
+        return WhisperModel(name, **options)
 
 
 class Mouth:

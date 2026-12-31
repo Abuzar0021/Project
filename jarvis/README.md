@@ -17,8 +17,15 @@ downloads the models, sets Jarvis to start with Windows, and starts it.
 
 ## Use
 
-Say **"Hey Jarvis"** and the command in one breath, or press **Ctrl+Alt+J** and
-talk or type. **Press Esc twice to stop everything.**
+Jarvis lives in a small black notch at the top centre of the screen. Say
+**"Hey Jarvis"** and the command in one breath, or press **Ctrl+Alt+J** or click
+the notch, then talk or type. The notch widens to show what it heard and what it
+did, then shrinks back. It steps aside while a video or game fills the screen.
+**Press Esc twice to stop everything.**
+
+When Jarvis clicks, types or scrolls, its own blue pointer glides out of the
+notch to the spot first, so you can see what it is about to do. Your mouse stays
+where you left it.
 
 | Common commands, run straight away | |
 | --- | --- |
@@ -32,9 +39,11 @@ talk or type. **Press Esc twice to stop everything.**
 Join them with "and": "open Notepad and type hello".
 
 Anything else goes to a small AI model on the laptop, which picks from the same
-actions. It takes a second or more per step. It suits short jobs such as "it's
-too dark in here". It is much weaker than ChatGPT or Claude, and will get long
-or vague jobs wrong.
+actions. It suits short jobs such as "it's too dark in here". It is much weaker
+than ChatGPT or Claude, and will get long or vague jobs wrong. Its speed depends
+on the laptop: about a second per step with a recent graphics card, and 5 to 15
+seconds on an older two-core laptop. Older graphics cards that Ollama no longer
+supports are detected, and the model then runs on the processor.
 
 ## What it asks about first
 
@@ -54,10 +63,18 @@ with an unusual name. Watch it when it works in your bank or email.
 
 ## Settings and log
 
-Both are in `%LOCALAPPDATA%\Jarvis`. In `settings.json`, `speech_model` can be
-`tiny.en` (faster) or `small.en` (more accurate), `model` can be any Ollama
-model that supports tools, and `speak` turns the voice off. `jarvis.log` records
-each action, but not what you type.
+Both are in `%LOCALAPPDATA%\Jarvis`. In `settings.json`:
+
+- `quick_speech_model` (`tiny.en`) hears every request first. Common commands
+  run on what it heard.
+- `speech_model` (`base.en`) hears anything else again, more carefully, before
+  the AI model gets it. `small.en` is more accurate but slower.
+- `model` can be any Ollama model that supports tools.
+- `cpu_only` is set by itself if the graphics card crashes Ollama.
+- `speak` turns the voice off.
+
+`jarvis.log` records each action, which lane handled each request and how long
+it took, but not what you say or type.
 
 ## Remove
 

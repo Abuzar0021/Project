@@ -64,10 +64,13 @@ class Engine:
         """
         if not self._busy.acquire(blocking=False):
             return "I'm still working. Press Esc twice to stop me."
+        start = time.perf_counter()
+        lane = "fast"
         try:
             actions = parse(text)
             if actions is not None:
                 return self._fast(actions)
+            lane = "smart"
             if self.brain is None:
                 return "I don't know that command."
             self.status("Thinking")
@@ -75,15 +78,19 @@ class Engine:
             self._check()
             return reply
         except Stopped:
+            log.info("stopped")
             return "Stopped."
         except Declined:
             return "Okay, I left it."
         except ActionError as error:
+            log.info("could not do it: %s", error)
             return str(error)
         except Exception:
             log.exception("Request failed")
             return "Something went wrong. The details are in the log."
         finally:
+            # The words themselves may be private, so only their number is kept.
+            log.info("%s lane, %d words, %.1f s", lane, len(text.split()), time.perf_counter() - start)
             self._busy.release()
 
     def _fast(self, actions: list[Action]) -> str:

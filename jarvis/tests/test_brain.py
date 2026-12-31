@@ -20,13 +20,19 @@ def model(monkeypatch):
     """A stand-in for Ollama that plays back replies."""
 
     class Server(ThreadingHTTPServer):
-        replies, requests, hang = [], [], False
+        replies, requests, hang, old_gpu = [], [], False, False
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.server.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.server.requests.append(request)
             if self.server.hang:
                 time.sleep(3)
+            if self.server.old_gpu and "num_gpu" not in request["options"]:
+                self.send_response(500)
+                self.end_headers()
+                self.wfile.write(b'{"error":"llama-server process has terminated: CUDA error"}')
+                return
             self.send_response(200)
             self.end_headers()
             line = {"message": self.server.replies.pop(0), "done": True}
@@ -86,6 +92,17 @@ def test_stop_interrupts_a_slow_model(model):
     with pytest.raises(Stopped):
         b.run("x", None, stopped)
     assert time.monotonic() - start < 1
+
+
+def test_moves_to_the_processor_when_the_graphics_card_crashes(model):
+    model.old_gpu = True
+    model.replies = [{"content": "Hello."}, {"content": "Hi."}]
+    noticed = []
+    b = Brain("m", on_cpu_only=lambda: noticed.append(1))
+    assert b.run("hi", None, threading.Event()) == "Hello."
+    assert b.run("hi", None, threading.Event()) == "Hi."
+    assert noticed == [1]
+    assert [r["options"].get("num_gpu") for r in model.requests] == [None, 0, 0]
 
 
 def test_says_so_when_ollama_is_not_running(monkeypatch):
