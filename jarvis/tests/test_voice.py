@@ -1,8 +1,9 @@
 import numpy as np
+import pytest
 
 from jarvis.hotkeys import DoublePress
 from jarvis.intents import parse
-from jarvis.voice import CHUNK, CHUNK_SECONDS, listen
+from jarvis.voice import _WAKE_IN_TEXT, CHUNK, CHUNK_SECONDS, listen
 
 LOUD, QUIET = np.ones(CHUNK, np.int16), np.zeros(CHUNK, np.int16)
 
@@ -54,6 +55,15 @@ def test_pausing_after_the_wake_word_is_fine():
 
 def test_noise_that_is_not_words_is_ignored():
     assert hear("##" + "." * 200, [""])[0] == ""
+
+
+@pytest.mark.parametrize(
+    ("heard", "wakes"),
+    [("Hey Jarvis, open Notepad.", True), ("Jarvis mute", True), ("Hey, Jervis.", True), ("Ok Jarvis", True),
+     ("I told Jarvis already", False), ("Hey Travis", False), ("open Notepad", False)],
+)
+def test_the_wake_word_is_also_found_in_words(heard, wakes):
+    assert bool(_WAKE_IN_TEXT.match(heard)) is wakes
 
 
 def test_esc_must_be_pressed_twice_quickly():

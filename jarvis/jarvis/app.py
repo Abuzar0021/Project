@@ -23,6 +23,7 @@ from .ui import Bar, Pointer, Tray
 log = logging.getLogger("jarvis")
 
 ANSWER_SECONDS = 25
+MOST_WORDS = 30  # more than this from the microphone is usually other people talking
 _STOP = re.compile(r"\W*(?:(?:hey\W+)?jarvis\W+)?(?:stop|cancel|never ?mind|abort)(?: (?:it|that|everything))?\W*", re.I)
 
 
@@ -235,7 +236,14 @@ class App:
         if self._interrupt.is_set():
             return
         self._mode = "wake"
-        if text:
+        unclear = not getattr(self.ears, "sure", True) or len(text.split()) > MOST_WORDS
+        if text and unclear and not _understood(text):
+            # A guess handed to the model makes it do something the user never asked for.
+            log.info("did not catch it (%d words, %s)", len(text.split()), "unsure" if len(text.split()) <= MOST_WORDS else "too long")
+            if not self._busy.is_set():
+                self.signals.heard.emit(text)
+                self._respond("Sorry, I didn't catch that. Say it again, or press Ctrl+Alt+J to type.")
+        elif text:
             self.submit(text)
         else:
             log.info("heard nothing after %s", "the wake word" if after_wake else "the shortcut")

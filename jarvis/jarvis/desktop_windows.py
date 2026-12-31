@@ -124,6 +124,7 @@ class Desktop:
         self.folders = {name: _known_folder(guid) for name, guid in _KNOWN_FOLDERS.items()}
         # Set by the app: shows Jarvis' own pointer moving to (x, y) before it acts there.
         self.point_at: Callable[[int, int, str], None] = lambda x, y, kind: None
+        self._opening: str | None = None
         try:
             self._apps = json.loads(self._apps_file.read_text(encoding="utf-8"))
             self._apps_ready.set()
@@ -177,9 +178,25 @@ class Desktop:
         _user32.SetForegroundWindow(hwnd)
         return _wait(lambda: self.window_id() == hwnd, 1)
 
-    def wait_for_window(self, before: int | None, stopped: threading.Event, timeout: float = 10) -> None:
+    def wait_for_window(self, before: int | None, stopped: threading.Event, timeout: float = 25) -> None:
         """Wait until something new is in front, so the next step goes to it."""
-        if not _wait(lambda: stopped.is_set() or self.window_id() not in (None, 0, before), timeout):
+        opening, self._opening = self._opening, None
+        began = time.monotonic()
+
+        def arrived() -> bool:
+            if stopped.is_set() or self.window_id() not in (None, 0, before):
+                return True
+            # Windows sometimes opens an app behind the current window. Bring it forward.
+            if opening and time.monotonic() - began > 1.5:
+                try:
+                    hwnd = self._find_window(opening)
+                except ActionError:
+                    return False
+                return hwnd != before and self.focus(hwnd)
+            return False
+
+        # Apps can take a long time to start on a slow laptop.
+        if not _wait(arrived, timeout, every=0.1):
             raise ActionError("It did not come to the front, so I stopped there.")
         # The window exists a moment before it accepts typing.
         time.sleep(0.25)
@@ -240,6 +257,7 @@ class Desktop:
         if match is None:
             raise ActionError(f"I can't find an app called {name}.")
         _start(f"shell:AppsFolder\\{self._apps[match]}")
+        self._opening = match
         return f"Opening {match}."
 
     def open_url(self, url: str) -> str:

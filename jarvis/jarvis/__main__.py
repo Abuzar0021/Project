@@ -55,7 +55,10 @@ def make_brain(chosen: dict[str, object]) -> Brain:
 def make_ears(chosen: dict[str, object]) -> Any:
     from .voice import Ears
 
-    return Ears(str(chosen["speech_model"]), str(chosen["quick_speech_model"] or ""))
+    ears = Ears(str(chosen["speech_model"]), str(chosen["quick_speech_model"] or ""))
+    if chosen.get("keep_recordings"):
+        ears.recordings = DATA / "recordings"
+    return ears
 
 
 def start_ollama() -> None:

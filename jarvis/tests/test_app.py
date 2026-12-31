@@ -113,6 +113,21 @@ def test_stop_ends_a_question_and_a_long_job(app):
     assert app.desktop.did == []
 
 
+def test_a_doubtful_guess_is_not_acted_on(app):
+    ears = FakeEars("the monitor of plate")
+    ears.sure = False
+    app.start_voice(ears)
+    app.until(lambda: app.mouth.said and "didn't catch" in app.mouth.said[-1])
+    assert app.desktop.did == []
+
+
+def test_a_doubtful_known_command_still_runs(app):
+    ears = FakeEars("mute")
+    ears.sure = False
+    app.start_voice(ears)
+    app.until(lambda: app.desktop.did == [("mute", {"on": True})])
+
+
 def test_clicking_the_notch_opens_it_for_typing(app):
     app.bar.clicked.emit()
     assert app.bar.entry.isVisible() and app.bar.message.text() == "Listening"

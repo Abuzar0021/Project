@@ -9,7 +9,9 @@ import re
 import sys
 import threading
 import time
+import wave
 from collections import deque
+from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
@@ -23,13 +25,21 @@ CHUNK_SECONDS = CHUNK / RATE
 QUICK_PAUSE = 0.35  # first look at what was said
 FULL_PAUSE = 0.8  # the user has finished
 WAIT_FOR_SPEECH = 5.0
-LONGEST = 20.0
+LONGEST = 12.0  # a request is a sentence or two; longer is usually other people talking
 BEFORE_WAKE = 1.6  # keep "Hey Jarvis" itself, so a command said in one breath is whole
 BEFORE_SPEECH = 6  # chunks kept from before speech is noticed, since detection lags
 WAKE_SCORE = 0.5
 VAD_FRAME = 512  # the frame size the speech detector was trained on at 16 kHz
 SPEECH_SCORE = 0.5
+MAYBE_SPEECH = 0.15
 LOUDER_THAN_ROOM = 4.0
+UNSURE = -1.0  # Whisper's own line for a guess it should not trust
+SHORTEST_BURST, LONGEST_BURST = 0.5, 6.0  # seconds of speech worth checking for "Hey Jarvis"
+NEAR_MISS = 0.05
+KEEP_RECORDINGS = 50
+
+# "Hey Jarvis" as the quick model writes it, including its usual mishearings.
+_WAKE_IN_TEXT = re.compile(r"\W*(?:(?:hey|hi|ok|okay|a|hay|he)\W+)?(?:jarvis|jarvi|jervis|jarvas|javis)\b\W*", re.I)
 QUIETEST_SPEECH = 250  # RMS, so a silent room's tiny noise floor does not count as speech
 
 _ONLY_WAKE_WORD = re.compile(r"\W*(?:(?:hey|hi|ok|okay)\W+)?(?:jarvis)?\W*", re.I)
@@ -110,6 +120,9 @@ class Ears:
         self._vad_rest = np.zeros(0, dtype=np.int16)
         self._room: deque[float] = deque(maxlen=round(5 / CHUNK_SECONDS))
         self.on_level: Callable[[float], None] = lambda _: None
+        self.sure = True  # whether the last transcription was confident
+        self.recordings: Path | None = None  # where to keep what was heard, if anywhere
+        self._pending: tuple[str, Chunk] | None = None
 
     def open(self) -> None:
         import sounddevice
@@ -148,18 +161,77 @@ class Ears:
         return None
 
     def wait_for_wake_word(self, interrupt: threading.Event) -> bool:
-        """True when "Hey Jarvis" is heard, False if interrupted."""
+        """True when "Hey Jarvis" is heard, False if interrupted.
+
+        The wake word model misses some voices and accents. So each short burst
+        of speech it did not wake for is also read by the quick model, and
+        words that start with "Hey Jarvis" count too. A command said in the
+        same breath is kept for listen().
+        """
+        self._pending = None
+        self._vad.reset_states()
+        burst: list[Chunk] = []
+        quiet = 0
+        best = 0.0
         while (chunk := self._read(interrupt)) is not None:
             self._recent.append(chunk)
             self._room.append(_rms(chunk))
-            if self.is_wake_word(chunk):
+            score = self.wake_score(chunk)
+            best = max(best, score)
+            if score >= WAKE_SCORE:
                 self._wake.reset()
-                log.info("heard the wake word")
+                log.info("heard the wake word (%.2f)", score)
                 return True
+            if self.is_speech(chunk):
+                burst = burst or list(self._recent)[-BEFORE_SPEECH:]
+                if burst[-1] is not chunk:
+                    burst.append(chunk)
+                quiet = 0
+                continue
+            if not burst:
+                continue
+            burst.append(chunk)
+            quiet += 1
+            if quiet * CHUNK_SECONDS < QUICK_PAUSE:
+                continue
+            audio, burst, quiet = np.concatenate(burst), [], 0
+            peak, best = best, 0.0
+            if not SHORTEST_BURST <= len(audio) / RATE <= LONGEST_BURST:
+                continue
+            text = self.transcribe_quick(audio)
+            if match := _WAKE_IN_TEXT.match(text):
+                log.info("heard the wake word in the words (model gave %.2f)", peak)
+                self._wake.reset()
+                self._pending = (text[match.end() :].strip(), audio)
+                return True
+            if peak >= NEAR_MISS:
+                self.keep("missed wake word", audio, f"model {peak:.2f}, heard {text!r}")
         return False
 
+    def wake_score(self, chunk: Chunk) -> float:
+        return float(max(self._wake.predict(chunk).values()))
+
     def is_wake_word(self, chunk: Chunk) -> bool:
-        return max(self._wake.predict(chunk).values()) >= WAKE_SCORE
+        return self.wake_score(chunk) >= WAKE_SCORE
+
+    def keep(self, kind: str, audio: Chunk, note: str) -> None:
+        """Save what was heard, for working out why Jarvis misunderstood. Off unless asked for."""
+        if not self.recordings:
+            return
+        try:
+            self.recordings.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            with wave.open(str(self.recordings / f"{stamp} {kind}.wav"), "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(RATE)
+                out.writeframes(audio.astype(np.int16).tobytes())
+            with (self.recordings / "heard.txt").open("a", encoding="utf-8") as index:
+                index.write(f"{stamp} {kind}: {note}\n")
+            for old in sorted(self.recordings.glob("*.wav"))[:-KEEP_RECORDINGS]:
+                old.unlink()
+        except OSError:
+            log.exception("Could not keep the recording")
 
     def is_speech(self, chunk: Chunk) -> bool:
         """The speech detector, or clearly louder than the room.
@@ -176,17 +248,37 @@ class Ears:
         )
         if score >= SPEECH_SCORE:
             return True
-        if len(self._room) < 10:
+        # Loud alone is not enough: a fan, music or typing would keep it listening.
+        if score < MAYBE_SPEECH or len(self._room) < 10:
             return False
         room = float(np.percentile(self._room, 20))
         return _rms(chunk) >= max(room * LOUDER_THAN_ROOM, QUIETEST_SPEECH)
 
     def listen(self, understood: Callable[[str], bool], stop: threading.Event, after_wake: bool = False) -> str:
+        pending, self._pending = self._pending, None
+        if after_wake and pending and pending[0]:
+            # The command came in the same breath as "Hey Jarvis", and was already heard.
+            text, audio = pending
+            if not understood(text):
+                text = self.transcribe(audio)
+            self.keep("request", audio, f"heard {text!r}{'' if self.sure else ', unsure'}")
+            return text
         self._vad.reset_states()
         self._vad_rest = np.zeros(0, dtype=np.int16)
-        start = list(self._recent) if after_wake else []
+        start = list(self._recent) if after_wake and not pending else []
         self._recent.clear()
-        return listen(lambda: self._read(stop), self.is_speech, self.transcribe_quick, understood, start, self.transcribe)
+        heard: list[Chunk] = list(start)
+
+        def read() -> Chunk | None:
+            chunk = self._read(stop)
+            if chunk is not None:
+                heard.append(chunk)
+            return chunk
+
+        text = listen(read, self.is_speech, self.transcribe_quick, understood, start, self.transcribe)
+        if heard:
+            self.keep("request", np.concatenate(heard), f"heard {text!r}{'' if self.sure else ', unsure'}")
+        return text
 
     def transcribe(self, audio: Chunk) -> str:
         return self._transcribe(self._whisper, audio)
@@ -203,12 +295,16 @@ class Ears:
             temperature=0,
             without_timestamps=True,
             condition_on_previous_text=False,
-            initial_prompt="Hey Jarvis, open Notepad. Set the volume to 30%.",
+            # Only the name. Example commands here made it "hear" them in unclear audio.
+            initial_prompt="Hey Jarvis.",
         )
         # Whisper invents words for silence, but marks them as unlikely speech.
-        text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
+        kept = [s for s in segments if s.no_speech_prob < 0.6]
+        text = " ".join(s.text.strip() for s in kept).strip()
+        self.sure = bool(kept) and min(s.avg_logprob for s in kept) >= UNSURE
         took = (time.perf_counter() - began) * 1000
-        log.info("transcribed %.1f s in %.0f ms (%s)", len(audio) / RATE, took, "quick" if model is self._quick else "accurate")
+        kind = "quick" if model is self._quick else "accurate"
+        log.info("transcribed %.1f s in %.0f ms (%s%s)", len(audio) / RATE, took, kind, "" if self.sure else ", unsure")
         return text
 
 
