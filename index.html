@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>For You, at Midnight</title><meta name="claude:search" content="A New Year countdown gift page with glowing lanterns that unlock a surprise each minute, then fireworks and a letter at midnight.">
+<style>
+:root{color-scheme:dark;--sky:#150f2b;--rose:#f3a6b0;--gold:#ffd28a;--cream:#fff3e2;--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif}
+*{box-sizing:border-box;margin:0}html,body{min-height:100%}
+body{font-family:var(--serif);color:var(--cream);background:linear-gradient(#150f2b,#3a1f4d 60%,#8a4560) fixed;text-align:center;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#fx{z-index:5}
+main{position:relative;z-index:2;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;padding:32px 16px}
+h1{font-weight:400;font-style:italic;font-size:clamp(24px,6vw,38px);text-wrap:balance}
+#clock{font-size:clamp(76px,25vw,210px);line-height:.95;font-variant-numeric:tabular-nums lining-nums;color:var(--gold);text-shadow:0 0 50px #ffb36b77}
+#clock.long{font-size:clamp(50px,16vw,150px)}
+#clock.ten{animation:beat 1s infinite}@keyframes beat{0%{transform:scale(1.18)}60%{transform:scale(1)}}
+.sub{font-size:17px;line-height:1.5;color:#f3dce0;max-width:34ch}
+#row{display:grid;grid-template-columns:repeat(6,minmax(0,92px));gap:14px;justify-content:center;width:100%}
+@media(max-width:620px){#row{grid-template-columns:repeat(3,88px)}}
+.l{font:15px var(--serif);color:var(--cream);background:none;border:0;cursor:pointer;padding:4px;animation:sway 5s ease-in-out infinite;transform-origin:top}
+.l:nth-child(even){animation-delay:-2.5s}@keyframes sway{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+.l i{display:block;height:76px;width:60px;margin:0 auto 8px;border-radius:26px 26px 20px 20px;background:repeating-linear-gradient(#0000 0 11px,#0002 11px 12px),#5b3a63;border:solid #2a1838;border-width:5px 0;transition:.6s}
+.l.on i{background:repeating-linear-gradient(#0000 0 11px,#a3402222 11px 12px),radial-gradient(#fff0b8,#ffab5e 65%,#e8695a);box-shadow:0 0 34px #ffab5e99}
+.l.seen i{opacity:.6}.l:focus-visible,.b:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:12px}
+dialog{margin:auto;width:min(420px,calc(100% - 32px));max-height:85vh;overflow:auto;border:0;border-radius:8px;padding:34px 26px;background:#fff3e2;color:#43203f;font-family:var(--serif);text-align:center}
+dialog::backdrop{background:#150f2bbb}dialog[open]{animation:up .5s}@keyframes up{from{transform:translateY(40px) scale(.95);opacity:0}}
+dialog h2{font-weight:400;font-style:italic;font-size:28px;margin-bottom:14px}dialog p{font-size:19px;line-height:1.55;margin-bottom:22px}
+.b{font:17px var(--serif);padding:12px 22px;border:0;border-radius:30px;background:#8a3352;color:#fff3e2;cursor:pointer;margin:4px}
+.b.q{background:none;color:#8a3352}input{font:17px var(--serif);width:100%;padding:12px;margin-bottom:16px;border:1px solid #8a3352;border-radius:8px;background:#fff;color:#43203f}
+#end{display:none}.done #end{display:flex;flex-direction:column;align-items:center;gap:22px}.done #wait{display:none}
+#wait{display:contents}#end strong{font-weight:400;font-size:clamp(90px,29vw,250px);line-height:.95;color:var(--gold);text-shadow:0 0 60px #ffb36baa}
+.fly{position:fixed;left:50%;bottom:10%;z-index:6;max-width:80vw;color:var(--gold);font:italic 22px var(--serif);pointer-events:none;animation:fly 6s ease-in forwards}@keyframes fly{to{transform:translate(-30%,-95vh) scale(.3);opacity:0}}
+@media(prefers-reduced-motion:reduce){.l,#clock{animation:none!important}}
+</style></head><body><canvas id="fx"></canvas>
+<main><div id="wait"><h1 id="hi">Something lovely is on its way to you</h1><div id="clock" role="timer">0:00</div><p class="sub" id="sub"></p><div id="row"></div></div>
+<div id="end"><h1>Happy New Year, beautiful</h1><strong>2027</strong><p class="sub">You made it to midnight. Tap the sky for more fireworks.</p><button class="b" id="letter">Open your last surprise</button></div></main>
+<dialog id="d"><h2 id="t"></h2><div id="c"></div><button class="b q" id="x">Close</button></dialog>
+<script>
+const $=i=>document.getElementById(i),N=new Date();
+const target=N.getMonth()===0?new Date(N.getFullYear(),0,1):new Date(N.getFullYear()+1,0,1);
+document.querySelector('#end strong').textContent=target.getFullYear();
+let ac,done=false,last=-1;
+function note(f,t=0,l=1.2,v=.12){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+t;o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.001,s+l);o.connect(g).connect(ac.destination);o.start(s);o.stop(s+l)}
+addEventListener('pointerdown',e=>{try{ac=ac||new AudioContext();ac.resume()}catch(_){}if(done&&!e.target.closest('button,dialog'))burst(e.clientX,e.clientY)});
+const fort=["Someone will laugh so hard with you this year that neither of you can breathe.","A place you've never been is about to become a favourite memory.","The thing you've been quietly hoping for is closer than it looks.","This year, you'll be proud of yourself on an ordinary Tuesday.","Good news is coming. Wear something comfortable."];let fi=0;
+const P=s=>`<p>${s}</p>`;
+const S=[
+["A little note",()=>P("Before the year ends, you should know: it was better because you were in it.")],
+["Your sky",()=>{setTimeout(()=>{$('d').close();heart()},2200);return P("Look up. I put something in the sky for you.")}],
+["Your fortune",()=>P(`<span id="f">${fort[0]}</span>`)+'<button class="b" onclick="$(\'f\').textContent=fort[++fi%fort.length];note(880)">Another one</button>'],
+["A golden ticket",()=>P("Good for one long hug, one favourite dessert, and one whole day where you choose everything.<br><br>Never expires. Screenshot it as proof.")],
+["Make a wish",()=>P("Write it down and let it go. Nobody else will see it.")+'<input id="w" maxlength="80" aria-label="Your wish" placeholder="I wish for…"><button class="b" onclick="wish()">Send it to the sky</button>'],
+["Almost there",()=>P("Take one deep breath. Let go of anything heavy from this year. You don't have to carry it across.<br><br>Now go watch the clock.")]];
+function show(t,h){$('t').textContent=t;$('c').innerHTML=h;if(!$('d').open)$('d').showModal();[523,659,784].forEach((f,i)=>note(f,i*.12))}
+function wish(){const e=document.createElement('div');e.className='fly';e.textContent='✦ '+($('w').value||'a secret wish');document.body.append(e);setTimeout(()=>e.remove(),6000);$('d').close();[659,784,988,1319].forEach((f,i)=>note(f,i*.2))}
+$('x').onclick=()=>$('d').close();
+S.forEach((s,i)=>{const b=document.createElement('button');b.className='l';b.innerHTML='<i></i><span></span>';b.onclick=()=>{if(!b.classList.contains('on')){$('sub').textContent=`No peeking! That one lights up with ${6-i} minute${i==5?'':'s'} to go.`;hold=Date.now()+3000;return}b.classList.add('seen');show(s[0],s[1]())};$('row').append(b)});
+let hold=0;
+$('letter').onclick=()=>show("To you",P("Here's to a brand new year of you: your laugh, your kindness, and the way you make ordinary days feel like something.")+P("I hope this year is gentle with you, and I hope it surprises you in all the best ways. I'm so glad I get to see you in it.")+P("Happy New Year. ♥"));
+function tick(){if(done)return;const ms=target-Date.now();if(ms<=0)return finale();const s=Math.ceil(ms/1000);if(s===last)return;last=s;
+const h=Math.floor(s/3600),m=Math.floor(s/60)%60,z=n=>String(n).padStart(2,'0');
+$('clock').textContent=s<=10?s:h?`${h}:${z(m)}:${z(s%60)}`:`${m}:${z(s%60)}`;$('clock').className=h?'long':s<=10?'ten':'';
+let n=0;[...$('row').children].forEach((b,i)=>{const on=i===0||s<=(6-i)*60;if(on)n++;if(on&&!b.classList.contains('on')){b.classList.add('on');note(988,0,2)}b.lastChild.textContent=on?S[i][0]:`at ${6-i}:00`});
+if(Date.now()>hold)$('sub').textContent=s<=10?'Here it comes…':n<6?'Tap a glowing lantern. A new one lights up every minute.':'Every lantern is lit. Stay for midnight.';
+if(s<=10){if($('d').open)$('d').close();note(440+(10-s)*44,0,.4,.2)}}
+function finale(){done=true;if($('d').open)$('d').close();document.body.classList.add('done');[523,659,784,1047,784,1047,1319].forEach((f,i)=>note(f,i*.22,2,.15));heart();let k=0;const v=setInterval(()=>{burst(Math.random()*W,H*(.1+Math.random()*.45));if(++k>70)clearInterval(v)},420)}
+let tp=0;$('hi').onclick=()=>{if(++tp>=5&&!done)finale()};
+const cv=$('fx'),g=cv.getContext('2d');let W,H,ps=[],st=[];
+function size(){const r=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*r;cv.height=H*r;g.setTransform(r,0,0,r,0,0);st=Array.from({length:90},()=>[Math.random()*W,Math.random()*H*.7,Math.random()*1.3+.3,Math.random()*6])}addEventListener('resize',size);size();
+const C=['#ffd28a','#f3a6b0','#fff3e2','#ff7d6b','#b9a2ff'];
+function burst(x,y){const c=C[Math.random()*C.length|0];for(let i=0;i<70;i++){const a=Math.random()*6.283,v=Math.random()*5+1;ps.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,c,g:.045})}if(ps.length>1500)ps.splice(0,ps.length-1500)}
+function heart(){const k=Math.min(W,H)/2100;for(let i=0;i<170;i++){const t=i/170*6.283;ps.push({x:W/2,y:H*.4,vx:16*Math.sin(t)**3*k*18,vy:-(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))*k*18,l:2.4,c:C[i%2],g:0})}}
+let pt=0;(function loop(t){const f=Math.min((t-pt)/16.7,3)||1;pt=t;g.clearRect(0,0,W,H);g.fillStyle='#fff3e2';for(const s of st){g.globalAlpha=.35+.3*Math.sin(t/900+s[3]);g.beginPath();g.arc(s[0],s[1],s[2],0,7);g.fill()}
+ps=ps.filter(p=>p.l>0);for(const p of ps){const q=.97**f;p.vx*=q;p.vy=p.vy*q+p.g*f;p.x+=p.vx*f;p.y+=p.vy*f;p.l-=.013*f;g.globalAlpha=Math.max(0,Math.min(1,p.l));g.fillStyle=p.c;g.beginPath();g.arc(p.x,p.y,2.2,0,7);g.fill()}g.globalAlpha=1;requestAnimationFrame(loop)})(0);
+tick();setInterval(tick,100);
+</script></body></html>
