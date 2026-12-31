@@ -1,0 +1,38 @@
+name: Jarvis
+
+on:
+  pull_request:
+    paths: ["jarvis/**", ".github/workflows/jarvis.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jarvis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -v -s
+        env:
+          PYTHONUTF8: "1"
+      - name: The installer works
+        shell: powershell
+        env:
+          JARVIS_SKIP_MODEL: "1"
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$env:LOCALAPPDATA\Jarvis\app\Scripts\python.exe" -m jarvis "what time is it"
+          $app = Start-Process "$env:LOCALAPPDATA\Jarvis\app\Scripts\pythonw.exe" -ArgumentList '-m jarvis' -PassThru
+          Start-Sleep 20
+          Get-Content "$env:LOCALAPPDATA\Jarvis\jarvis.log"
+          if ($app.HasExited) { throw 'Jarvis closed by itself' }
+          Stop-Process $app

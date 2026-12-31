@@ -1,0 +1,29 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+description = "A voice assistant that controls a Windows laptop. Runs locally, with no API or key."
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6-Essentials>=6.8,<7",
+  "faster-whisper>=1.2,<2",
+  "openwakeword==0.6.0",
+  "sounddevice>=0.5,<1",
+  "numpy>=2,<3",
+  "Pillow>=11",
+  "pycaw>=20251023; sys_platform == 'win32'",
+  "comtypes>=1.4,<2; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["jarvis"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["windows: drives a real Windows desktop"]
