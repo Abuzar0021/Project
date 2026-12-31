@@ -57,6 +57,8 @@ def run_once(text: str) -> None:
     from .desktop_windows import Desktop
     from .engine import Engine
 
+    # A console may not be able to show every character in a file name.
+    sys.stdout.reconfigure(errors="replace")
     desktop = Desktop(DATA)
     desktop.start_thread()
     engine = Engine(desktop, Brain(str(settings()["model"])), lambda q: is_yes(input(f"{q} ")))

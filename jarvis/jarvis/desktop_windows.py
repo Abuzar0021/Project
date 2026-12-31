@@ -221,8 +221,13 @@ class Desktop:
     def open_url(self, url: str) -> str:
         if "://" not in url:
             url = f"https://{url}"
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
+        try:
+            parts = urlsplit(url)
+            # Reading the port rejects things like "ms-settings:display".
+            valid = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0
+        except ValueError:
+            valid = False
+        if not valid:
             raise ActionError("I can only open web addresses.")
         webbrowser.open(url)
         return f"Opening {parts.hostname.removeprefix('www.')}."

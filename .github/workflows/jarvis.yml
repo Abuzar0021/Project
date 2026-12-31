@@ -21,6 +21,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: python -m pytest -v -s
+        env:
+          PYTHONUTF8: "1"
       - name: The installer works
         shell: powershell
         env:

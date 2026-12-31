@@ -23,10 +23,10 @@ def test_best_match(said, app):
     assert best_match(said, APPS) == app
 
 
-def test_paths():
+def test_paths(tmp_path):
     folders = {"desktop": Path("/home/me/OneDrive/Desktop")}
     assert resolve_path("Desktop\\Trip/a.txt", folders) == folders["desktop"] / "Trip/a.txt"
-    assert resolve_path("/tmp/x", folders) == Path("/tmp/x")
+    assert resolve_path(str(tmp_path / "x"), folders) == tmp_path / "x"
     for bad in ("notes.txt", "Desktop/../../secret", ""):
         with pytest.raises(ActionError):
             resolve_path(bad, folders)

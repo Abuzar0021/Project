@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import select
 import socket
 import threading
 import time
@@ -20,6 +21,7 @@ HOST, PORT = "127.0.0.1", 11434
 MAX_STEPS = 12
 MAX_REPEATS = 2
 MAX_RESULT = 4000
+REPLY_SECONDS = 120
 REMEMBER_SECONDS = 300
 # lfm3 can only resume from save points, and Ollama makes one 1,024 tokens before
 # the end of a prompt. A warm-up this long puts one at the end of the fixed
@@ -101,13 +103,14 @@ class Brain:
                 "options": {"temperature": 0, "num_ctx": 8192, "num_predict": limit},
             }
         )
-        connection = http.client.HTTPConnection(HOST, PORT, timeout=120)
+        connection = http.client.HTTPConnection(HOST, PORT, timeout=REPLY_SECONDS)
         self._connection = connection
         content, calls = "", []
         try:
             if stopped.is_set():
                 raise Stopped
             connection.request("POST", "/api/chat", body, {"Content-Type": "application/json"})
+            _wait_for_reply(connection.sock, stopped)
             response = connection.getresponse()
             if response.status == 404:
                 raise ActionError(f"The local model is not installed. Run: ollama pull {self.model}")
@@ -115,6 +118,8 @@ class Brain:
                 raise ActionError(f"The local model failed: {response.read(300).decode(errors='replace')}")
             finished = False
             for line in response:
+                if stopped.is_set():
+                    raise Stopped
                 part = json.loads(line)
                 if "error" in part:
                     raise ActionError(f"The local model failed: {part['error']}")
@@ -136,3 +141,17 @@ class Brain:
             self._connection = None
             connection.close()
         return {"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})}
+
+
+def _wait_for_reply(sock: socket.socket, stopped: threading.Event) -> None:
+    """Wait for the first byte, noticing a stop at once.
+
+    On Windows, shutting a socket does not wake a thread that is reading it, so
+    cancel() alone would leave the user waiting for the model.
+    """
+    deadline = time.monotonic() + REPLY_SECONDS
+    while not select.select([sock], [], [], 0.05)[0]:
+        if stopped.is_set():
+            raise Stopped
+        if time.monotonic() > deadline:
+            raise TimeoutError

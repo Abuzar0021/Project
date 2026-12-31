@@ -78,11 +78,15 @@ def test_types_clicks_and_reads(desktop, window):
 def test_shortcuts(desktop, window):
     desktop.click("Notes field")
     desktop.type_text("wrong")
-    desktop.press_keys("ctrl+a")
+    # Select it, cut it, type, then paste it back.
+    desktop.press_keys("home")
+    desktop.press_keys("shift+end")
+    desktop.press_keys("ctrl+x")
     desktop.type_text("right")
+    desktop.press_keys("ctrl+v")
     desktop.click("Copy Across")
     time.sleep(0.3)
-    assert "got right" in desktop.read_screen()
+    assert "got rightwrong" in desktop.read_screen()
 
 
 def test_missing_controls_and_windows_are_reported(desktop, window):
