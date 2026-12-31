@@ -9,3 +9,4 @@ tests
 .env.local
 *.log
 docs/screenshots
+jarvis
